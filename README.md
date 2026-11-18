@@ -1,6 +1,6 @@
 # MAKEJOB — 개인 AI 수익활동 에이전트
 
-> **MVP v0.3** · 2026-11-19 · 한국어 웹앱 · online/offline opportunity matching → internal AI drafting → approval → earnings tracking
+> **MVP v0.4** · 2026-11-19 · 한국어 웹앱 · online/offline opportunity matching → internal AI drafting → approval → earnings tracking
 
 MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석하여 온라인/오프라인 수익 기회를 추천하고, 지원서·포트폴리오·서비스 웹사이트·시장 검증 계획의 **초안**을 제작하는 AI 에이전트입니다. 사용자의 명시적 승인 없이 외부 게시/지원/결제/계약은 수행하지 않습니다.
 
@@ -19,6 +19,8 @@ MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석�
 - **기업별 채용 일정/조건 검증**: 시작·마감일, 학력, 경력, 필수기술·자격증, 우대사항, 전형 단계, 필요 서류, 접수방법, 원본과 최근 확인 시점 표시
 - 원본 확인 24시간 경과/채용시 마감/일정 누락 시 재확인 안내, 사용자 경력 개월·학력 기반 조건 매칭 (기업 합격 보장 아님)
 - 관리자 수동 원본 확인 또는 권한 있는 고용24 상세 OpenAPI 동기화 지원 (인증키 필요)
+- **대화형 AI 업무 비서 (v0.4)**: 채팅창 요청 → 등록된 정보에서 의도 분류 → 단계별 작업 실행·로그 기록 → 결과 및 초안 확인. 내부 검색·웹 초안 생성·기업별 이력서 준비·수익 확인을 지원
+- 채팅 기록은 사용자별로 격리 저장하며, 실제 외부 제출 요구 시 미연동 상태를 명시합니다. 대화형 라우터는 현재 **규칙 기반의 제한된 명령 체계**로, 임의 외부 사이트 탐색이나 완전 자율 LLM 에이전트가 아닙니다.
 - 모바일 반응형 한국어 UI, Railway용 Dockerfile, GitHub Actions 테스트
 
 ## 아직 구현하지 않은 것 — 운영 전 필수 구분
@@ -28,6 +30,8 @@ MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석�
 3. **생성된 HTML 실제 웹 호스팅 미구현**: 파일 다운로드만 제공합니다. 자동 도메인/PG/상점 개설은 추후 별도 인증·결제 절차가 필요합니다.
 4. **수익 예측/보장 없음**: 매칭 점수와 수입은 분리되어 있으며 사용자 입력 수입만 집계합니다.
 5. **대규모 작업 큐, 운영자 UI, 결제, 이메일 인증, 비밀번호 재설정, 권한 감사를 위한 관리자 페이지는 미구현**입니다.
+6. 피클처럼 전화 통화·클라우드 브라우저 실행·웹사이트 로그인·자동 예약·기업별 지원서 전송을 하는 범용 에이전트는 **미구현**입니다. 대화형 비서는 앱 내부에서 허용된 작업만 즉시 처리합니다.
+7. 채팅 내역 삭제·개인정보 보존기간 설정·대화 및 작업 속도 제한·동시성 제어는 상용화 전에 추가해야 합니다.
 
 ## 로컬 실행 (Miniconda 예시)
 
@@ -82,6 +86,9 @@ python scripts/import_opportunities.py docs/example-import.json
 | POST | `/api/admin/opportunities/import` | 관리자가 출처 있는 공고 입력 |
 | POST | `/api/admin/opportunities/{id}/verify` | 관리자가 원본 확인 후 검증 |
 | POST | `/api/admin/work24/sync` | **승인된 API 키 보유 시만** 공식 채용정보 불러오기 |
+| POST, GET | `/api/assistant/conversations` | 개인별 대화 생성·목록 |
+| GET | `/api/assistant/conversations/{id}` | 메시지·단계별 실행 기록 조회 |
+| POST | `/api/assistant/conversations/{id}/messages` | 자연어 업무 요청 → 안전한 내부 작업 |
 | GET | `/api/health` | 상태 확인 |
 
 API 상세 스키마는 `/docs`(OpenAPI)에서 자동 제공됩니다.
@@ -114,3 +121,15 @@ python -m compileall -q app
 ## 기업별 채용 일정·자격 조건 파이프라인 (v0.3)
 
 자세한 운영 정책과 데이터 출처: [docs/RECRUITMENT_VERIFICATION.md](docs/RECRUITMENT_VERIFICATION.md). **모든 기업의 공고를 자동으로 확인하는 범용 크롤러가 아닙니다.** 실제 공고는 관리자 등록/허용된 공식 API를 통해 가져오며, 실시간 확인이 불가능한 경우 확인 불가 또는 재확인으로 표시합니다.
+
+
+## 피클형 대화 실행 파이프라인 (v0.4)
+
+1. 좌측 **AI 비서** 메뉴에서 자연어 요청을 입력합니다. 프로필에 활동 지역·기술·시간을 저장했다면 해당 데이터를 사용합니다.
+2. 서버의 `app/assistant_api.py`가 제한된 의도 목록으로 분류합니다. 브라우저/전화를 임의 조작할 수 없으며, 등록된 기회 외 정보를 탐색했다고 주장하지 않습니다.
+3. `discovery`는 DB에 있는 기회를 출처·실제/데모 여부·적합도로 구분합니다. `recruitment`는 기업별 채용조건 기록을 조회합니다.
+4. `business_site`는 HTML **초안**을 `AgentTask`로 제작하고 내부 승인 대기로 둡니다. `application`은 사실 기반 이력서가 있고 검증된 채용기간 내 기업 공고일 때만 `JobApplication` 초안을 제작합니다.
+5. `submission`은 연결된 제출 어댑터가 없어 항상 **blocked**로 반환합니다. 승인해도 접수되지 않습니다. 실제 외부 제출 허용 조건은 `docs/APPLICATION_SUBMISSION.md`를 참조합니다.
+6. 작업 단계 및 `completed / draft_ready / needs_input / blocked` 상태가 사용자의 대화 기록에 저장되고 UI에서 확인됩니다. `completed`는 **내부 작업만 완료**됐다는 뜻입니다.
+
+구현 범위와 향후 고도화 계획: [docs/CHAT_AGENT.md](docs/CHAT_AGENT.md).

@@ -18,6 +18,7 @@ from .scoring import score
 from .resumes import compose_resume
 from .security import current_user, hash_password, make_token, verify_password
 from .recruitment_api import router as recruitment_router
+from .assistant_api import router as assistant_router
 
 
 @asynccontextmanager
@@ -30,8 +31,9 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title='MAKEJOB · AI 수익활동 에이전트', version='0.3.0', lifespan=lifespan)
+app = FastAPI(title='MAKEJOB · AI 수익활동 에이전트', version='0.4.0', lifespan=lifespan)
 app.include_router(recruitment_router)
+app.include_router(assistant_router)
 if settings.allowed_origins:
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins), allow_credentials=False, allow_methods=['GET','POST','PUT'], allow_headers=['Authorization','Content-Type'])
 
