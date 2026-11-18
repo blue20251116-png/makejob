@@ -1,0 +1,17 @@
+[
+  {
+    "title": "실제 공고 제목으로 교체하세요",
+    "description": "원본 공고에서 확인한 실제 업무 내용과 조건으로 교체하세요. 이 항목은 문서 형식 예시입니다.",
+    "category": "job",
+    "mode": "online",
+    "region": "전국",
+    "skills": ["엑셀"],
+    "min_hours_per_day": 1,
+    "startup_cost_krw": 0,
+    "pay_min_krw": null,
+    "pay_max_krw": null,
+    "pay_basis": "unknown",
+    "source_name": "원본 출처명 입력",
+    "source_url": "https://example.com/original-post"
+  }
+]
