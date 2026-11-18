@@ -160,3 +160,14 @@ class AgentMemory(Base):
     kind: Mapped[str] = mapped_column(String(20))  # trait, strength, dislike, goal, constraint, fact
     text: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class PreferenceSignal(Base):
+    """A reaction that teaches the agent the user's taste: +1 interested, -1 not for me."""
+    __tablename__ = 'preference_signals'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    opportunity_id: Mapped[str] = mapped_column(ForeignKey('opportunities.id'), index=True)
+    value: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(20))  # feedback, task, application, request
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

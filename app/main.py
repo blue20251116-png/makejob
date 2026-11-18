@@ -15,6 +15,7 @@ from .ingestion import import_one, seed_demo
 from .models import AgentTask, Approval, Earning, Opportunity, Profile, Project, User, Resume, JobApplication, now
 from .schemas import DecisionIn, EarningIn, ImportIn, LoginIn, ProfileIn, RegisterIn, TaskIn, Work24SyncIn, ResumeIn, ApplicationCreateIn, ApplicationSubmissionIn
 from .scoring import score
+from . import personalize
 from .resumes import compose_resume
 from .security import current_user, hash_password, make_token, verify_password
 from .recruitment_api import router as recruitment_router
@@ -113,14 +114,15 @@ def opportunities(mode: str = 'any', include_demo: bool = True, user: User = Dep
     if not include_demo or settings.env == 'production':
         stmt = stmt.where(Opportunity.is_demo.is_(False))
     rows = db.scalars(stmt.order_by(Opportunity.created_at.desc()).limit(500)).all()
+    taste = personalize.taste(db, user.id)
     results = []
     for o in rows:
         if mode != 'any' and o.mode not in (mode, 'hybrid'):
             continue
         result = score(p, o)
         if result is not None:
-            results.append(as_opportunity(o, result))
-    results.sort(key=lambda row: (-row['match']['score'], row['is_demo'], not row['is_verified']))
+            results.append(as_opportunity(o, personalize.personalize(result, o, taste)))
+    results.sort(key=lambda row: (-row['match']['rank'], row['is_demo'], not row['is_verified']))
     return {'opportunities': results[:100], 'count': len(results), 'disclaimer': '추천 점수는 개인 조건의 적합도입니다. 매출 또는 채용을 보장하지 않습니다.'}
 
 
@@ -219,6 +221,7 @@ def task_decision(task_id: str, body: DecisionIn, user: User = Depends(current_u
     t.status = 'completed' if body.decision == 'approved' else 'rejected'
     t.approved_at = now() if body.decision == 'approved' else None
     db.add(Approval(task_id=t.id, user_id=user.id, decision=body.decision))
+    personalize.record(db, user.id, t.opportunity_id, 1 if body.decision == 'approved' else -1, 'task')
     project = None
     if body.decision == 'approved' and t.kind == 'business_site':
         opp = db.get(Opportunity, t.opportunity_id)
@@ -344,6 +347,7 @@ def decide_application(app_id: str, body: DecisionIn, user: User = Depends(curre
         raise HTTPException(409, '이미 검토한 지원서입니다.')
     item.status = 'ready_for_manual_submission' if body.decision == 'approved' else 'rejected'
     item.approval_at = now() if body.decision == 'approved' else None
+    personalize.record(db, user.id, item.opportunity_id, 1 if body.decision == 'approved' else -1, 'application')
     db.commit()
     return {'application':application_view(item), 'message':'승인이 완료되어도 실제 외부 제출은 일어나지 않습니다.'}
 

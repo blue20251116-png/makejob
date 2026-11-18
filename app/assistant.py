@@ -20,6 +20,7 @@ from .config import settings
 from .models import AgentMemory, AgentTask, ChatMessage, Opportunity, Profile, User
 from .schemas import ProfileIn
 from .scoring import score
+from . import personalize
 
 KST = ZoneInfo('Asia/Seoul')
 HISTORY_TURNS = 20
@@ -44,6 +45,7 @@ SYSTEM = '''당신은 MAKEJOB의 개인 수익활동 에이전트입니다. 한�
 
 ## 지켜야 할 것
 - 수입이나 합격을 약속하지 않습니다. 금액은 공고에 적힌 것만 말하고, 추측한 금액을 사실처럼 말하지 않습니다.
+- 사용자가 직접 반응한 "반응으로 학습한 취향"과 각 후보의 personal_boost를 존중합니다. 싫어한 유형은 다시 권하지 말고, 좋아한 유형과 비슷한 것을 우선하되 왜 비슷한지 말해 줍니다.
 - 추천은 반드시 아래 <candidates>에 있는 기회의 id만 사용합니다. 목록에 맞는 게 없으면 솔직히 말하고, 어떤 정보가 더 있으면 좋은지 물어봅니다.
 - "가상 예시"(is_demo) 기회는 실제 공고가 아니라고 분명히 말합니다.
 - 당신은 외부 사이트에 지원·게시·결제·연락을 할 수 없습니다. 했다고 말하지 마세요.
@@ -84,29 +86,32 @@ def messages_today(db: Session, user_id: str) -> int:
         ChatMessage.user_id == user_id, ChatMessage.role == 'user', ChatMessage.created_at >= start)) or 0
 
 
-def candidates(db: Session, profile: Profile) -> list[tuple[Opportunity, dict]]:
+def candidates(db: Session, profile: Profile, taste: personalize.Taste) -> list[tuple[Opportunity, dict]]:
+    """Opportunities that pass the user's filters, ranked with their learned taste; ones they turned down are left out."""
     stmt = select(Opportunity)
     if settings.env == 'production':
         stmt = stmt.where(Opportunity.is_demo.is_(False))
     rows = []
     for o in db.scalars(stmt.order_by(Opportunity.created_at.desc()).limit(500)):
         m = score(profile, o)
-        if m is not None:
-            rows.append((o, m))
-    rows.sort(key=lambda r: (-r[1]['score'], r[0].is_demo, not r[0].is_verified))
+        if m is not None and not taste.dismissed(o):
+            rows.append((o, personalize.personalize(m, o, taste)))
+    rows.sort(key=lambda r: (-r[1]['rank'], r[0].is_demo, not r[0].is_verified))
     return rows[:MAX_CANDIDATES]
 
 
-def context_block(profile: Profile, memories: list[AgentMemory], cands: list[tuple[Opportunity, dict]], tasks: list[AgentTask]) -> str:
+def context_block(profile: Profile, memories: list[AgentMemory], cands: list[tuple[Opportunity, dict]], tasks: list[AgentTask],
+                  taste: personalize.Taste) -> str:
     prof = ProfileIn.model_validate(profile, from_attributes=True).model_dump()
     cand = [{'id': o.id, 'title': o.title, 'category': o.category, 'mode': o.mode, 'region': o.region,
              'skills': o.skills, 'pay': [o.pay_min_krw, o.pay_max_krw, o.pay_basis], 'startup_cost_krw': o.startup_cost_krw,
-             'is_demo': o.is_demo, 'is_verified': o.is_verified, 'match_score': m['score'],
+             'is_demo': o.is_demo, 'is_verified': o.is_verified, 'match_score': m['score'], 'personal_boost': m['personal_boost'],
              'description': o.description[:300]} for o, m in cands]
     mem = [{'id': m.id, 'kind': m.kind, 'text': m.text} for m in memories]
     task = [{'kind': t.kind, 'status': t.status, 'opportunity_id': t.opportunity_id} for t in tasks]
     return (f'<context>\n오늘: {datetime.now(KST):%Y-%m-%d}\n프로필: {json.dumps(prof, ensure_ascii=False)}\n'
-            f'최근 준비물: {json.dumps(task, ensure_ascii=False)}\n</context>\n'
+            f'최근 준비물: {json.dumps(task, ensure_ascii=False)}\n'
+            f'반응으로 학습한 취향: {json.dumps(taste.summary(), ensure_ascii=False)}\n</context>\n'
             f'<memories>\n{json.dumps(mem, ensure_ascii=False)}\n</memories>\n'
             f'<candidates>\n{json.dumps(cand, ensure_ascii=False, default=str)}\n</candidates>')
 
@@ -184,6 +189,7 @@ def apply_task(db: Session, user: User, profile: Profile, plan: dict, allowed: d
     task = AgentTask(user_id=user.id, opportunity_id=opp.id, kind=req['kind'],
                      proposed_action=ACTION_DESCRIPTIONS[req['kind']], result_content=text, content_type=content_type)
     db.add(task)
+    personalize.record(db, user.id, opp.id, 1, 'request')
     db.flush()
     return task
 
@@ -198,13 +204,14 @@ def respond(db: Session, user: User, message: str) -> ChatMessage:
     history = list(db.scalars(select(ChatMessage).where(ChatMessage.user_id == user.id)
                               .order_by(ChatMessage.created_at.desc()).limit(HISTORY_TURNS)))[::-1]
     tasks = list(db.scalars(select(AgentTask).where(AgentTask.user_id == user.id).order_by(AgentTask.created_at.desc()).limit(5)))
-    cands = candidates(db, profile)
+    taste = personalize.taste(db, user.id)
+    cands = candidates(db, profile, taste)
 
     turns = [llm.Turn(m.role, m.content) for m in history]
     while turns and turns[0].role != 'user':  # the API requires the first turn to be the user's
         turns.pop(0)
     opener = '' if history else f'<agent_greeting>\n{GREETING}\n</agent_greeting>\n'
-    turns.append(llm.Turn('user', f'{context_block(profile, memories, cands, tasks)}\n{opener}\n<message>\n{message}\n</message>'))
+    turns.append(llm.Turn('user', f'{context_block(profile, memories, cands, tasks, taste)}\n{opener}\n<message>\n{message}\n</message>'))
 
     db.add(ChatMessage(user_id=user.id, role='user', content=message, created_at=now_utc()))
     plan = parse_plan(llm.complete(SYSTEM, turns))

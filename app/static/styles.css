@@ -30,3 +30,4 @@
 @media (max-width:720px){.chat-input{scroll-margin-bottom:96px}.chat-log{max-height:none;min-height:55vh;padding:14px}.chat-bubble{max-width:90%}}
 .chat-quick .pill{font-size:13px;padding:9px 14px}
 .chat-run{padding:16px}.chat-run p.small{margin:8px 0 0;line-height:1.6}.chat-run .agent-steps{margin:12px 0}
+.chat-feedback{display:flex;gap:6px;margin-top:6px}.chat-feedback .pill{font-size:12px;padding:6px 11px}.chat-feedback.done{font-size:12px;color:#0b8978;font-weight:600}

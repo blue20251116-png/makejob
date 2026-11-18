@@ -1,13 +1,14 @@
 import threading
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
-from . import llm
+from . import llm, personalize
 from .assistant import GREETING, GREETING_QUICK, messages_today, respond
 from .config import settings
 from .db import get_db
-from .models import AgentMemory, ChatMessage, User
+from .models import AgentMemory, ChatMessage, Opportunity, User
 from .security import current_user
 
 router = APIRouter(prefix='/api/agent', tags=['agent'])
@@ -66,6 +67,21 @@ def clear_history(user: User = Depends(current_user), db: Session = Depends(get_
     db.execute(delete(ChatMessage).where(ChatMessage.user_id == user.id))
     db.commit()
     return {'cleared': True}
+
+
+class FeedbackIn(BaseModel):
+    opportunity_id: str = Field(min_length=32, max_length=32)
+    value: Literal[1, -1]
+
+
+@router.post('/feedback', status_code=201)
+def feedback(body: FeedbackIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """'관심 있어요' / '별로예요' on an opportunity. Shapes this user's ranking and the agent's sense of their taste."""
+    if not db.get(Opportunity, body.opportunity_id):
+        raise HTTPException(404, '기회를 찾을 수 없습니다.')
+    personalize.record(db, user.id, body.opportunity_id, body.value, 'feedback')
+    db.commit()
+    return {'saved': True, 'taste': personalize.taste(db, user.id).summary()}
 
 
 @router.delete('/memories/{memory_id}')

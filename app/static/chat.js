@@ -5,6 +5,14 @@ const RUN_LABEL = {recruitment:'채용 일정 확인', application:'기업별 �
 const RUN_STATUS = {completed:['완료','verified'], draft_ready:['초안 준비 · 검토 대기','demo'], needs_input:['추가 정보 필요','demo'], blocked:['외부 실행 불가','warning']};
 const NEXT_LABEL = {applications:'이력서·지원 관리로 →', recruitments:'채용 일정 보기 →', earnings:'수익 관리로 →', profile:'내 역량 입력하기 →', search:'기회 탐색으로 →', agent:'AI 실행 센터로 →'};
 
+// Reactions teach the agent this user's taste (app/personalize.py).
+chat.reacted={};
+function feedbackRow(id){
+  const r=chat.reacted[id];
+  if(r) return `<div class="chat-feedback done">${r>0?'👍 관심 있다고 기억할게요':'👎 비슷한 건 덜 추천할게요'}</div>`;
+  return `<div class="chat-feedback"><button class="pill" data-feedback="1" data-opp="${esc(id)}">👍 관심 있어요</button><button class="pill" data-feedback="-1" data-opp="${esc(id)}">👎 별로예요</button></div>`;
+}
+
 // Result of a bounded in-app workflow the agent ran (assistant_api.execute).
 function runCard(run){
   const [label,cls]=RUN_STATUS[run.status]||[run.status,''];
@@ -35,7 +43,7 @@ function bubble(m){
   if(changes.length) extras.push(`<div class="chat-note">✓ 내 역량 정보를 업데이트했어요</div>`);
   if((meta.memories_added||[]).length) extras.push(`<div class="chat-note">✓ ${meta.memories_added.map(x=>esc(x.text)).join(' · ')} — 기억해 둘게요</div>`);
   const recs=(meta.recommended||[]).map(id=>state.opportunities.find(o=>o.id===id)).filter(Boolean);
-  if(recs.length) extras.push(`<div class="chat-cards">${recs.map(o=>oppCard(o,true)).join('')}</div>`);
+  if(recs.length) extras.push(`<div class="chat-cards">${recs.map(o=>`<div>${oppCard(o,true)}${feedbackRow(o.id)}</div>`).join('')}</div>`);
   if(meta.run) extras.push(runCard(meta.run));
   if(meta.task_id) extras.push(`<button class="btn secondary" data-view-task="${esc(meta.task_id)}">만든 초안 확인하기 →</button>`);
   return `<div class="chat-row ${m.role}"><div class="chat-bubble">${chatText(m.content)}</div>${extras.length?`<div class="chat-extras">${extras.join('')}</div>`:''}</div>`;
@@ -84,9 +92,10 @@ document.addEventListener('keydown',e=>{
   if(e.target.closest?.('#chat-form') && e.key==='Enter' && !e.shiftKey && !e.isComposing){e.preventDefault();sendChat(e.target.value);}
 });
 document.addEventListener('click',async e=>{
-  const el=e.target.closest('[data-quick],[data-forget],[data-chat-reset],[data-chat-memory]');
+  const el=e.target.closest('[data-quick],[data-forget],[data-chat-reset],[data-chat-memory],[data-feedback]');
   if(!el) return;
   try{
+    if(el.dataset.feedback){const value=Number(el.dataset.feedback);await api('/agent/feedback',{method:'POST',body:JSON.stringify({opportunity_id:el.dataset.opp,value})});chat.reacted[el.dataset.opp]=value;await refresh();return;}
     if(el.dataset.quick!==undefined){sendChat(el.dataset.quick);return;}
     if(el.dataset.chatMemory!==undefined){chat.showMemory=!chat.showMemory;render();return;}
     if(el.dataset.forget){await api('/agent/memories/'+el.dataset.forget,{method:'DELETE'});await loadChat(true);toast('잊었어요.');return;}
