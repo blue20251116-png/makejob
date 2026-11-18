@@ -138,3 +138,25 @@ class JobApplication(Base):
     user_reported_submission_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     user_reported_receipt: Mapped[str] = mapped_column(String(200), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ChatMessage(Base):
+    """One turn of the user's conversation with the agent."""
+    __tablename__ = 'chat_messages'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    role: Mapped[str] = mapped_column(String(10))  # user, assistant
+    content: Mapped[str] = mapped_column(Text)
+    # What the agent did on this turn (recommended opportunity ids, created task ids, profile fields changed).
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class AgentMemory(Base):
+    """What the agent has learned about the user's personality and situation. Visible to and deletable by the user."""
+    __tablename__ = 'agent_memories'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # trait, strength, dislike, goal, constraint, fact
+    text: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

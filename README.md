@@ -6,6 +6,7 @@ MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석�
 
 ## 지금 구현된 기능
 
+- **대화형 AI 에이전트 (v0.4, 첫 화면)**: 대화로 사용자의 상황·성향·강점을 파악해 기억하고, 프로필을 자동 갱신하며, 조건 필터를 통과한 기회 중에서 이유를 설명하며 추천. 요청 시 준비물 초안을 만들고 사용자 승인 대기 상태로 둠. 기억은 사용자가 보고 지울 수 있음. 하루 대화 한도(`AGENT_DAILY_MESSAGE_LIMIT`)
 - 회원가입/로그인 (Argon2 비밀번호 해싱, 만료되는 JWT), 사용자별 데이터 분리
 - 시간·예산·경력·자격증·지역 기반 **설명 가능한** 추천 점수 (25+20+20+15+10+10)
 - 온라인/오프라인 서비스·구직·디지털 상품·소형 웹앱 아이디어 통합 모델
@@ -14,7 +15,7 @@ MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석�
 - 4종 내부 작업: 지원서 초안, 포트폴리오, 시장 검증 계획, HTML 서비스 랜딩페이지
 - 모든 내부 작업에서 사용자 승인/거절 기록 → 승인한 웹사이트는 HTML 다운로드 가능
 - 사용자 직접 입력 수입/비용 기록, 실제 순액 계산
-- OpenAI API 키 설정 및 **작업별 사용자 동의** 시 텍스트 초안 표현 보완(그 외는 규칙 기반 템플릿)
+- **작업별 사용자 동의** 시 Claude로 텍스트 초안 표현 보완(그 외는 규칙 기반 템플릿)
 - 기업별 이력서·자기소개서 초안 자동 생성, 사용자 승인, Markdown 패키지 다운로드, 사용자가 직접 제출한 결과 기록
 - **기업별 채용 일정/조건 검증**: 시작·마감일, 학력, 경력, 필수기술·자격증, 우대사항, 전형 단계, 필요 서류, 접수방법, 원본과 최근 확인 시점 표시
 - 원본 확인 24시간 경과/채용시 마감/일정 누락 시 재확인 안내, 사용자 경력 개월·학력 기반 조건 매칭 (기업 합격 보장 아님)
@@ -43,6 +44,8 @@ pip install -r requirements.txt
 export JWT_SECRET="local-secret-change-before-production-32chars"
 uvicorn app.main:app --reload --port 8000
 ```
+
+AI 에이전트는 기본값 `LLM_PROVIDER=claude-cli`로, 이 PC에 로그인된 Claude Code CLI(`claude`)를 도구 없이 호출합니다. 유료 API로 바꿀 때는 `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`만 설정하면 됩니다.
 
 접속: http://localhost:8000  · API 문서: http://localhost:8000/docs
 
@@ -89,6 +92,8 @@ python scripts/import_opportunities.py docs/example-import.json
 | POST, GET | `/api/assistant/conversations` | 개인별 대화 생성·목록 |
 | GET | `/api/assistant/conversations/{id}` | 메시지·단계별 실행 기록 조회 |
 | POST | `/api/assistant/conversations/{id}/messages` | 자연어 업무 요청 → 안전한 내부 작업 |
+| GET, POST, DELETE | `/api/agent/messages` | AI 에이전트 대화 기록 / 메시지 보내기 / 새 대화 |
+| DELETE | `/api/agent/memories/{id}` | 에이전트가 기억한 내용 삭제 |
 | GET | `/api/health` | 상태 확인 |
 
 API 상세 스키마는 `/docs`(OpenAPI)에서 자동 제공됩니다.
@@ -105,7 +110,7 @@ python -m compileall -q app
 1. GitHub 저장소에 코드를 업로드하고 Railway에서 `Deploy from GitHub Repo` 선택
 2. PostgreSQL 서비스 추가 및 `DATABASE_URL` 연결. **Railway에서는 SQLite 임시 파일 사용 금지**
 3. `APP_ENV=production`, 무작위 32자 이상 `JWT_SECRET`, 적절한 `ADMIN_IMPORT_KEY`, 고용24를 이용하는 경우 승인된 `WORK24_API_KEY` 설정
-4. 필요 시 `OPENAI_API_KEY` 및 `OPENAI_MODEL` 설정. 환경변수는 절대 Git에 저장하지 않음
+4. `LLM_PROVIDER=anthropic`과 `ANTHROPIC_API_KEY` 설정 (Railway에는 Claude CLI가 없으므로 `claude-cli`는 로컬 개발용). 환경변수는 절대 Git에 저장하지 않음
 5. 도메인·TLS·로그·비용 알림·백업·Rate limit·Sentry 등 운영 보강 후 공개
 
 ## 안전 및 법규

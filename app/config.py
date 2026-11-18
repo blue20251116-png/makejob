@@ -8,8 +8,14 @@ class Settings:
     database_url: str = os.getenv('DATABASE_URL', 'sqlite:///./makejob.db')
     jwt_secret: str = os.getenv('JWT_SECRET', 'local-development-only-change-before-deploy')
     token_expire_hours: int = int(os.getenv('TOKEN_EXPIRE_HOURS', '24'))
-    openai_api_key: str = os.getenv('OPENAI_API_KEY', '')
-    openai_model: str = os.getenv('OPENAI_MODEL', 'gpt-4.1-mini')
+    # claude-cli (local Claude login) | anthropic (ANTHROPIC_API_KEY) | none
+    llm_provider: str = os.getenv('LLM_PROVIDER', 'claude-cli').lower()
+    llm_model: str = os.getenv('LLM_MODEL', '')  # empty: CLI default model / claude-opus-5-5 on the API
+    llm_effort: str = os.getenv('LLM_EFFORT', 'low')
+    llm_timeout_seconds: int = int(os.getenv('LLM_TIMEOUT_SECONDS', '180'))
+    llm_concurrency: int = int(os.getenv('LLM_CONCURRENCY', '3'))
+    claude_cli_path: str = os.getenv('CLAUDE_CLI_PATH', 'claude')
+    agent_daily_message_limit: int = int(os.getenv('AGENT_DAILY_MESSAGE_LIMIT', '60'))
     admin_import_key: str = os.getenv('ADMIN_IMPORT_KEY', '')
     work24_api_key: str = os.getenv('WORK24_API_KEY', '')
     allowed_origins: tuple[str, ...] = tuple(x.strip() for x in os.getenv('ALLOWED_ORIGINS', '').split(',') if x.strip())
