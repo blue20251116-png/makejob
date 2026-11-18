@@ -1,0 +1,105 @@
+# MAKEJOB — 개인 AI 수익활동 에이전트
+
+> **MVP v0.2** · 2026-11-18 · 한국어 웹앱 · online/offline opportunity matching → internal AI drafting → approval → earnings tracking
+
+MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석하여 온라인/오프라인 수익 기회를 추천하고, 지원서·포트폴리오·서비스 웹사이트·시장 검증 계획의 **초안**을 제작하는 AI 에이전트입니다. 사용자의 명시적 승인 없이 외부 게시/지원/결제/계약은 수행하지 않습니다.
+
+## 지금 구현된 기능
+
+- 회원가입/로그인 (Argon2 비밀번호 해싱, 만료되는 JWT), 사용자별 데이터 분리
+- 시간·예산·경력·자격증·지역 기반 **설명 가능한** 추천 점수 (25+20+20+15+10+10)
+- 온라인/오프라인 서비스·구직·디지털 상품·소형 웹앱 아이디어 통합 모델
+- 자격/시간/예산/활동 방식/공고 마감일에 따른 필수 조건 필터
+- 일거리 JSON 가져오기(관리자 전용, 출처 HTTPS 필수), 의심 표현 검출, 수동 검증 상태
+- 4종 내부 작업: 지원서 초안, 포트폴리오, 시장 검증 계획, HTML 서비스 랜딩페이지
+- 모든 내부 작업에서 사용자 승인/거절 기록 → 승인한 웹사이트는 HTML 다운로드 가능
+- 사용자 직접 입력 수입/비용 기록, 실제 순액 계산
+- OpenAI API 키 설정 및 **작업별 사용자 동의** 시 텍스트 초안 표현 보완(그 외는 규칙 기반 템플릿)
+- 기업별 이력서·자기소개서 초안 자동 생성, 사용자 승인, Markdown 패키지 다운로드, 사용자가 직접 제출한 결과 기록
+- 모바일 반응형 한국어 UI, Railway용 Dockerfile, GitHub Actions 테스트
+
+## 아직 구현하지 않은 것 — 운영 전 필수 구분
+
+1. **실시간 일자리 자동 수집은 기본 비활성**: 고용24 공식 OpenAPI 호출·XML 변환·중복 제거용 선택형 어댑터가 구현되어 있지만, 기업회원 승인과 API 인증키 없이는 실행할 수 없습니다. 그 외 외부 플랫폼은 미연동입니다.
+2. **외부 자동 지원/메시지 발송/결제/게시 미구현**: 기업별 맞춤 이력서와 승인/지원 기록 기능은 구현했지만, 실제 회사에 전송하는 어댑터 및 접수 검증은 미구현입니다. 안전한 사용자 승인과 채용 플랫폼 약관 검토를 거친 후 도입합니다.
+3. **생성된 HTML 실제 웹 호스팅 미구현**: 파일 다운로드만 제공합니다. 자동 도메인/PG/상점 개설은 추후 별도 인증·결제 절차가 필요합니다.
+4. **수익 예측/보장 없음**: 매칭 점수와 수입은 분리되어 있으며 사용자 입력 수입만 집계합니다.
+5. **대규모 작업 큐, 운영자 UI, 결제, 이메일 인증, 비밀번호 재설정, 권한 감사를 위한 관리자 페이지는 미구현**입니다.
+
+## 로컬 실행 (Miniconda 예시)
+
+```bash
+conda create -n makejob python=3.12 -y
+conda activate makejob
+pip install -r requirements.txt
+# Windows PowerShell: $env:JWT_SECRET = "your-random-secret-32-characters-minimum"
+export JWT_SECRET="local-secret-change-before-production-32chars"
+uvicorn app.main:app --reload --port 8000
+```
+
+접속: http://localhost:8000  · API 문서: http://localhost:8000/docs
+
+로컬에서는 데모 기회 6개가 생성됩니다. `APP_ENV=production`에서는 데모 기회가 보이지 않으며, 환경 변수 `JWT_SECRET`이 안전하게 설정되어야 서버가 시작됩니다.
+
+### 환경 변수
+
+`.env.example` 참고. 프로그램은 환경 변수만 읽습니다. `.env` 자동 로딩을 원하면 `source .env` 또는 dotenv 로더를 추가하세요. 커밋에는 `.env`를 포함하지 마세요.
+
+### 실제 공고 수동 수입
+
+```bash
+export ADMIN_IMPORT_KEY="set-a-secret-admin-key"
+python scripts/import_opportunities.py docs/example-import.json
+```
+
+**주의:** 샘플 JSON의 URL과 채용공고는 형식 안내용입니다. 실제 공고로 교체하고 원본을 확인한 후 수입하세요. 가져온 데이터는 자동 검증 처리되지 않습니다. 관리자 수동 확인 후 `/api/admin/opportunities/{id}/verify`를 사용하세요. 해당 엔드포인트는 검증자가 실제로 내용을 확인했다는 **운영 절차**를 전제로 합니다.
+
+## 핵심 API
+
+| HTTP | 경로 | 설명 |
+| --- | --- | --- |
+| POST | `/api/auth/register`, `/api/auth/login` | 로그인 토큰 |
+| GET, PUT | `/api/profile` | 개인 역량 등록 |
+| GET, PUT | `/api/resume` | 기본 이력서 작성 및 저장 |
+| POST, GET | `/api/applications` | 기업별 맞춤 지원서 생성 및 목록 |
+| GET | `/api/applications/{id}/download` | 이력서·자기소개서 파일 |
+| POST | `/api/applications/{id}/decision` | 기업별 초안 사용자 승인/거절 |
+| POST | `/api/applications/{id}/mark-submitted` | 직접 외부에 지원한 경우 결과 기록 |
+| GET | `/api/opportunities?mode=any` | 추천 기회 목록 |
+| POST | `/api/tasks` | 내부 AI 작업 초안 생성 |
+| GET | `/api/tasks` | 내 작업 확인 |
+| POST | `/api/tasks/{id}/decision` | 승인/거절 |
+| GET | `/api/projects` | 승인된 웹 초안 |
+| GET | `/api/projects/{id}/download` | HTML 다운로드 |
+| POST, GET | `/api/earnings` | 수입/비용 기록 |
+| POST | `/api/admin/opportunities/import` | 관리자가 출처 있는 공고 입력 |
+| POST | `/api/admin/opportunities/{id}/verify` | 관리자가 원본 확인 후 검증 |
+| POST | `/api/admin/work24/sync` | **승인된 API 키 보유 시만** 공식 채용정보 불러오기 |
+| GET | `/api/health` | 상태 확인 |
+
+API 상세 스키마는 `/docs`(OpenAPI)에서 자동 제공됩니다.
+
+## 테스트
+
+```bash
+pytest -q
+python -m compileall -q app
+```
+
+## Railway 배포
+
+1. GitHub 저장소에 코드를 업로드하고 Railway에서 `Deploy from GitHub Repo` 선택
+2. PostgreSQL 서비스 추가 및 `DATABASE_URL` 연결. **Railway에서는 SQLite 임시 파일 사용 금지**
+3. `APP_ENV=production`, 무작위 32자 이상 `JWT_SECRET`, 적절한 `ADMIN_IMPORT_KEY`, 고용24를 이용하는 경우 승인된 `WORK24_API_KEY` 설정
+4. 필요 시 `OPENAI_API_KEY` 및 `OPENAI_MODEL` 설정. 환경변수는 절대 Git에 저장하지 않음
+5. 도메인·TLS·로그·비용 알림·백업·Rate limit·Sentry 등 운영 보강 후 공개
+
+## 안전 및 법규
+
+정식 사업 전 직업정보제공 신고/유료직업소개 등록 해당 여부, 개인정보 처리방침·위탁, 통신판매업, 전자상거래, 외부 서비스 API 이용 조건을 전문가와 검토해야 합니다. 앱은 '누구나 자동으로 수익을 얻는다'고 주장하지 않습니다.
+
+지원 자동화 로드맵: [docs/APPLICATION_SUBMISSION.md](docs/APPLICATION_SUBMISSION.md) · 구현 구조: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 보안 점검: [docs/SECURITY.md](docs/SECURITY.md) · 후속 작업: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+### 고용24 연동 주의
+
+고용24의 OpenAPI는 이용 신청·승인이 필요하고, 기업회원 전용으로 안내됩니다. 서비스 제공 조건과 재배포 가능 범위를 반드시 확인하세요. `WORK24_API_KEY`와 `ADMIN_IMPORT_KEY` 모두 설정한 뒤 관리자만 `/api/admin/work24/sync`로 `{ "page": 1, "display": 20, "keyword": "", "region_code": "" }` 요청이 가능합니다. 공식 목록에 근무시간 정보가 없으므로 시간제 계약코드에는 4시간, 그 외에는 8시간의 **보수적 매칭 필터용 값**을 사용하며 실제 근무시간으로 표시하면 안 됩니다. 원본 상세공고를 확인해야 합니다.
