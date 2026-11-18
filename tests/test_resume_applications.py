@@ -11,7 +11,7 @@ def headers(token):
 def test_application_prepare_and_manual_approval(client, user_token):
     h = headers(user_token)
     client.put('/api/profile', json={'available_hours_per_day':4,'mode':'any'}, headers=h)
-    demo = next(x for x in client.get('/api/opportunities', headers=h).json()['opportunities'] if x['category'] == 'job')
+    demo = next(x for x in client.get('/api/opportunities', headers=h).json()['opportunities'] if x['category'] == 'job' and x['is_demo'])
     assert client.post('/api/applications', json={'opportunity_id':demo['id'], 'employer_name':'테스트회사'}, headers=h).status_code == 422
     resume = {'full_name':'홍길동', 'contact_email':'gildong@example.com', 'headline':'문서 업무',
               'summary':'공식 문서 편집을 수행했습니다.', 'experience':['실제 문서 편집 업무'],

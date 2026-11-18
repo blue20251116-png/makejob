@@ -1,6 +1,6 @@
 # MAKEJOB — 개인 AI 수익활동 에이전트
 
-> **MVP v0.2** · 2026-11-18 · 한국어 웹앱 · online/offline opportunity matching → internal AI drafting → approval → earnings tracking
+> **MVP v0.3** · 2026-11-19 · 한국어 웹앱 · online/offline opportunity matching → internal AI drafting → approval → earnings tracking
 
 MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석하여 온라인/오프라인 수익 기회를 추천하고, 지원서·포트폴리오·서비스 웹사이트·시장 검증 계획의 **초안**을 제작하는 AI 에이전트입니다. 사용자의 명시적 승인 없이 외부 게시/지원/결제/계약은 수행하지 않습니다.
 
@@ -16,6 +16,9 @@ MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석�
 - 사용자 직접 입력 수입/비용 기록, 실제 순액 계산
 - OpenAI API 키 설정 및 **작업별 사용자 동의** 시 텍스트 초안 표현 보완(그 외는 규칙 기반 템플릿)
 - 기업별 이력서·자기소개서 초안 자동 생성, 사용자 승인, Markdown 패키지 다운로드, 사용자가 직접 제출한 결과 기록
+- **기업별 채용 일정/조건 검증**: 시작·마감일, 학력, 경력, 필수기술·자격증, 우대사항, 전형 단계, 필요 서류, 접수방법, 원본과 최근 확인 시점 표시
+- 원본 확인 24시간 경과/채용시 마감/일정 누락 시 재확인 안내, 사용자 경력 개월·학력 기반 조건 매칭 (기업 합격 보장 아님)
+- 관리자 수동 원본 확인 또는 권한 있는 고용24 상세 OpenAPI 동기화 지원 (인증키 필요)
 - 모바일 반응형 한국어 UI, Railway용 Dockerfile, GitHub Actions 테스트
 
 ## 아직 구현하지 않은 것 — 운영 전 필수 구분
@@ -66,6 +69,10 @@ python scripts/import_opportunities.py docs/example-import.json
 | POST | `/api/applications/{id}/decision` | 기업별 초안 사용자 승인/거절 |
 | POST | `/api/applications/{id}/mark-submitted` | 직접 외부에 지원한 경우 결과 기록 |
 | GET | `/api/opportunities?mode=any` | 추천 기회 목록 |
+| GET | `/api/recruitments`, `/api/recruitments/{id}` | 기업별 접수 일정과 자격·서류·전형 조건 |
+| GET, PUT | `/api/qualifications` | 사용자 경력 개월 수·학력 입력 및 비교 |
+| POST | `/api/admin/recruitments/{id}/review` | 관리자 원본 확인 기록 |
+| POST | `/api/admin/recruitments/{id}/sync-work24` | 공식 고용24 상세 API로 확인(승인된 키 필수) |
 | POST | `/api/tasks` | 내부 AI 작업 초안 생성 |
 | GET | `/api/tasks` | 내 작업 확인 |
 | POST | `/api/tasks/{id}/decision` | 승인/거절 |
@@ -103,3 +110,7 @@ python -m compileall -q app
 ### 고용24 연동 주의
 
 고용24의 OpenAPI는 이용 신청·승인이 필요하고, 기업회원 전용으로 안내됩니다. 서비스 제공 조건과 재배포 가능 범위를 반드시 확인하세요. `WORK24_API_KEY`와 `ADMIN_IMPORT_KEY` 모두 설정한 뒤 관리자만 `/api/admin/work24/sync`로 `{ "page": 1, "display": 20, "keyword": "", "region_code": "" }` 요청이 가능합니다. 공식 목록에 근무시간 정보가 없으므로 시간제 계약코드에는 4시간, 그 외에는 8시간의 **보수적 매칭 필터용 값**을 사용하며 실제 근무시간으로 표시하면 안 됩니다. 원본 상세공고를 확인해야 합니다.
+
+## 기업별 채용 일정·자격 조건 파이프라인 (v0.3)
+
+자세한 운영 정책과 데이터 출처: [docs/RECRUITMENT_VERIFICATION.md](docs/RECRUITMENT_VERIFICATION.md). **모든 기업의 공고를 자동으로 확인하는 범용 크롤러가 아닙니다.** 실제 공고는 관리자 등록/허용된 공식 API를 통해 가져오며, 실시간 확인이 불가능한 경우 확인 불가 또는 재확인으로 표시합니다.
