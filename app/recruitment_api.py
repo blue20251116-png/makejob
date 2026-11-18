@@ -90,7 +90,7 @@ def list_recruitments(company: str = Query(default='', max_length=100),
                       include_demo: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     profile = db.scalar(select(Profile).where(Profile.user_id == user.id))
     candidate = db.get(CandidateFacts, user.id)
-    stmt = select(Opportunity).where(Opportunity.category == 'job')
+    stmt = select(Opportunity).where(Opportunity.category == 'job', Opportunity.visible_clause(user.id))
     if settings.env == 'production' or not include_demo:
         stmt = stmt.where(Opportunity.is_demo.is_(False))
     entries = db.scalars(stmt.order_by(Opportunity.created_at.desc()).limit(500)).all()
@@ -107,7 +107,7 @@ def list_recruitments(company: str = Query(default='', max_length=100),
 @router.get('/recruitments/{opp_id}')
 def recruitment_detail(opp_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     opp = db.get(Opportunity, opp_id)
-    if not opp or opp.category != 'job' or (settings.env == 'production' and opp.is_demo):
+    if not opp or not opp.visible_to(user.id) or opp.category != 'job' or (settings.env == 'production' and opp.is_demo):
         raise HTTPException(404, '구직 공고가 없습니다.')
     profile = db.scalar(select(Profile).where(Profile.user_id == user.id))
     return view(opp, find_recruitment(opp_id, db), profile, db.get(CandidateFacts, user.id))

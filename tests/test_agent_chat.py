@@ -61,7 +61,7 @@ def test_recommend_only_allowed_and_task_needs_approval(client, user_token, fake
     target = opps[0]['id']
     fake.plans.append({'reply': '이거 어때요?', 'recommend': [target, 'f' * 32],
                        'propose_task': {'opportunity_id': target, 'kind': 'portfolio'}})
-    fake.plans.append('다듬은 포트폴리오')  # maybe_ai_enhance call
+    fake.plans.append('다듬은 포트폴리오')  # personal_draft call
     r = client.post('/api/agent/messages', json={'message': '포트폴리오 만들어줘'}, headers=h)
     meta = r.json()['meta']
     assert meta['recommended'] == [target]

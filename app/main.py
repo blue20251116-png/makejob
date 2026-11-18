@@ -5,17 +5,18 @@ from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from .agents import ACTION_DESCRIPTIONS, draft, maybe_ai_enhance
+from .agents import ACTION_DESCRIPTIONS, draft, personal_draft
 from .config import settings
-from .db import Base, engine, get_db
+from .db import Base, add_missing_columns, engine, get_db
 from .ingestion import import_one, seed_demo
-from .models import AgentTask, Approval, Earning, Opportunity, Profile, Project, User, Resume, JobApplication, now
+from .models import AgentMemory, AgentTask, Approval, Earning, Opportunity, Profile, Project, User, Resume, JobApplication, now
 from .schemas import DecisionIn, EarningIn, ImportIn, LoginIn, ProfileIn, RegisterIn, TaskIn, Work24SyncIn, ResumeIn, ApplicationCreateIn, ApplicationSubmissionIn
 from .scoring import score
-from . import personalize
+from . import personalize, sources
 from .resumes import compose_resume
 from .security import current_user, hash_password, make_token, verify_password
 from .recruitment_api import router as recruitment_router
@@ -26,14 +27,18 @@ from .agent_api import router as agent_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    add_missing_columns(engine)
     if settings.env != 'production':
         from .db import SessionLocal
         with SessionLocal() as db:
             seed_demo(db)
+    stop_sync = sources.start_scheduler() if settings.env != 'test' else None
     yield
+    if stop_sync:
+        stop_sync.set()
 
 
-app = FastAPI(title='MAKEJOB · AI 수익활동 에이전트', version='0.4.0', lifespan=lifespan)
+app = FastAPI(title='MAKEJOB · AI 수익활동 에이전트', version='0.5.0', lifespan=lifespan)
 app.include_router(recruitment_router)
 app.include_router(assistant_router)
 app.include_router(agent_router)
@@ -110,7 +115,7 @@ def opportunities(mode: str = 'any', include_demo: bool = True, user: User = Dep
     if mode not in ('any', 'online', 'offline'):
         raise HTTPException(422, '허용되지 않은 검색 모드입니다.')
     p = db.scalar(select(Profile).where(Profile.user_id == user.id))
-    stmt = select(Opportunity)
+    stmt = select(Opportunity).where(Opportunity.visible_clause(user.id))
     if not include_demo or settings.env == 'production':
         stmt = stmt.where(Opportunity.is_demo.is_(False))
     rows = db.scalars(stmt.order_by(Opportunity.created_at.desc()).limit(500)).all()
@@ -169,6 +174,19 @@ def sync_work24(body: Work24SyncIn, x_admin_key: str | None = Header(None), db: 
             'notice': '공식 API를 통해 가져왔으나 개별 근무조건은 원본 재확인 필요. 시간은 보수적 필터용 기본값입니다.'}
 
 
+class SourceSyncIn(BaseModel):
+    keyword: str = Field(default='', max_length=100)
+
+
+@app.post('/api/admin/sources/sync')
+def sync_sources(body: SourceSyncIn, x_admin_key: str | None = Header(None)):
+    """Import now from every job source with an API key (also runs on a schedule)."""
+    admin_allowed(x_admin_key)
+    if not sources.configured():
+        raise HTTPException(503, '연결된 공고 API 키가 없습니다. ROCKETPUNCH_API_KEY를 설정하세요.')
+    return {'report': sources.sync_all(body.keyword.strip()), 'verified': False}
+
+
 @app.post('/api/admin/opportunities/{opp_id}/verify')
 def verify_opportunity(opp_id: str, x_admin_key: str | None = Header(None), db: Session = Depends(get_db)):
     admin_allowed(x_admin_key)
@@ -186,11 +204,13 @@ def verify_opportunity(opp_id: str, x_admin_key: str | None = Header(None), db: 
 def create_task(body: TaskIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.scalar(select(Profile).where(Profile.user_id == user.id))
     opp = db.get(Opportunity, body.opportunity_id)
-    if not opp or score(p, opp) is None:
+    if not opp or not opp.visible_to(user.id) or score(p, opp) is None:
         raise HTTPException(404, '현재 조건에서 이용 가능한 기회가 아닙니다.')
-    text, content_type = draft(body.kind, opp, p)
     if body.external_llm_consent:
-        text = maybe_ai_enhance(body.kind, text, opp, p)
+        about = [m.text for m in db.scalars(select(AgentMemory).where(AgentMemory.user_id == user.id))]
+        text, content_type = personal_draft(body.kind, opp, p, about)
+    else:
+        text, content_type = draft(body.kind, opp, p)
     task = AgentTask(user_id=user.id, opportunity_id=opp.id, kind=body.kind,
                      proposed_action=ACTION_DESCRIPTIONS[body.kind], result_content=text, content_type=content_type)
     db.add(task)
@@ -305,7 +325,7 @@ def prepare_application(body: ApplicationCreateIn, user: User = Depends(current_
     if not resume:
         raise HTTPException(422, '이력서에 이름·연락처·실제 경력을 먼저 작성해 주세요.')
     opp = db.get(Opportunity, body.opportunity_id)
-    if not opp or opp.category != 'job' or score(profile, opp) is None:
+    if not opp or not opp.visible_to(user.id) or opp.category != 'job' or score(profile, opp) is None:
         raise HTTPException(422, '현재 지원 가능한 구직 공고가 아닙니다.')
     docs, letter = compose_resume(resume, profile, opp)
     record = JobApplication(user_id=user.id, opportunity_id=opp.id,

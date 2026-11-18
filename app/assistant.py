@@ -13,14 +13,13 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from . import llm
-from .agents import ACTION_DESCRIPTIONS, draft, maybe_ai_enhance
+from . import daily, llm, personalize, post_import
+from .agents import ACTION_DESCRIPTIONS, personal_draft
 from .assistant_api import execute
 from .config import settings
-from .models import AgentMemory, AgentTask, ChatMessage, Opportunity, Profile, User
+from .models import AgentMemory, AgentTask, ChatMessage, Opportunity, Profile, Todo, User
 from .schemas import ProfileIn
 from .scoring import score
-from . import personalize
 
 KST = ZoneInfo('Asia/Seoul')
 HISTORY_TURNS = 20
@@ -63,6 +62,9 @@ SYSTEM = '''당신은 MAKEJOB의 개인 수익활동 에이전트입니다. 한�
   "recommend": ["기회 id (최대 3개)"],
   "propose_task": null,
   "action": null,
+  "save_post": false,
+  "todos_add": [],
+  "todos_done": [],
   "quick_replies": ["사용자가 누를 수 있는 짧은 답변 2~4개"]
 }
 - remember: 이번 메시지에서 새로 알게 된 것만. 이미 <memories>에 있는 내용은 다시 쓰지 않습니다.
@@ -73,7 +75,13 @@ SYSTEM = '''당신은 MAKEJOB의 개인 수익활동 에이전트입니다. 한�
   - "application": 기업별 이력서·자기소개서(지원서) 준비를 원할 때 (사용자가 이력서 메뉴에 입력한 실제 정보만 사용)
   - "earnings": 지금까지 기록한 수입·지출 확인을 원할 때
   - "submission": 회사에 대신 지원·제출·접수해 달라고 할 때 (항상 이것을 쓰세요. 실제 제출은 불가하다는 안내가 실행됩니다)
-- quick_replies: 다음에 사용자가 할 법한 말. 질문에 대한 예시 답변이면 좋습니다.'''
+- save_post: 사용자가 다른 사이트(알바몬, 크몽, 사람인, 당근 등)에서 본 공고·의뢰 글을 메시지에 붙여넣었으면 true. 서버가 그 글을 정리해 이 사용자만 보는 기회로 저장하고 카드로 보여줍니다. reply에서는 그 공고가 이 사람의 성향·조건에 맞는지, 주의할 점은 없는지 짚어 줍니다.
+- todos_add: 사용자가 할 일·약속·마감을 기억해 달라고 하거나, 대화에서 구체적인 다음 행동이 정해졌을 때만 [{"title": "할 일 한 줄", "due": "YYYY-MM-DD 또는 YYYY-MM-DDTHH:MM 또는 null", "opportunity_id": "관련 기회 id 또는 null"}]. 날짜는 <context>의 오늘 날짜를 기준으로 계산합니다.
+- todos_done: 사용자가 끝냈다고 말한 <todos>의 id.
+- quick_replies: 다음에 사용자가 할 법한 말. 질문에 대한 예시 답변이면 좋습니다.
+
+## 일상 도움
+돈 버는 일과 관련된 일상도 돕습니다: 할 일과 마감 챙기기, 이번 달 목표 금액까지 남은 정도 알려주기, 의뢰인·회사에 보낼 문자·이메일·자기소개 문구 써 주기, 가격 정하기·협상 문구 같은 실무 조언. 문구를 써 줄 때는 reply에 바로 쓸 수 있는 완성된 문장을 넣습니다. 사용자가 말하지 않은 경력·실적은 지어내지 않고 [괄호]로 비워 둡니다.'''
 
 
 def now_utc():
@@ -88,7 +96,7 @@ def messages_today(db: Session, user_id: str) -> int:
 
 def candidates(db: Session, profile: Profile, taste: personalize.Taste) -> list[tuple[Opportunity, dict]]:
     """Opportunities that pass the user's filters, ranked with their learned taste; ones they turned down are left out."""
-    stmt = select(Opportunity)
+    stmt = select(Opportunity).where(Opportunity.visible_clause(profile.user_id))
     if settings.env == 'production':
         stmt = stmt.where(Opportunity.is_demo.is_(False))
     rows = []
@@ -101,17 +109,20 @@ def candidates(db: Session, profile: Profile, taste: personalize.Taste) -> list[
 
 
 def context_block(profile: Profile, memories: list[AgentMemory], cands: list[tuple[Opportunity, dict]], tasks: list[AgentTask],
-                  taste: personalize.Taste) -> str:
+                  taste: personalize.Taste, todos: list[Todo], goal: dict) -> str:
     prof = ProfileIn.model_validate(profile, from_attributes=True).model_dump()
+    todo = [{'id': t.id, 'title': t.title, 'due': daily.due_label(daily.aware(t.due_at))} for t in todos[:15]]
     cand = [{'id': o.id, 'title': o.title, 'category': o.category, 'mode': o.mode, 'region': o.region,
              'skills': o.skills, 'pay': [o.pay_min_krw, o.pay_max_krw, o.pay_basis], 'startup_cost_krw': o.startup_cost_krw,
              'is_demo': o.is_demo, 'is_verified': o.is_verified, 'match_score': m['score'], 'personal_boost': m['personal_boost'],
              'description': o.description[:300]} for o, m in cands]
     mem = [{'id': m.id, 'kind': m.kind, 'text': m.text} for m in memories]
     task = [{'kind': t.kind, 'status': t.status, 'opportunity_id': t.opportunity_id} for t in tasks]
-    return (f'<context>\n오늘: {datetime.now(KST):%Y-%m-%d}\n프로필: {json.dumps(prof, ensure_ascii=False)}\n'
+    return (f'<context>\n오늘: {datetime.now(KST):%Y-%m-%d (%a) %H:%M}\n프로필: {json.dumps(prof, ensure_ascii=False)}\n'
             f'최근 준비물: {json.dumps(task, ensure_ascii=False)}\n'
-            f'반응으로 학습한 취향: {json.dumps(taste.summary(), ensure_ascii=False)}\n</context>\n'
+            f'반응으로 학습한 취향: {json.dumps(taste.summary(), ensure_ascii=False)}\n'
+            f'이번 달 목표 진행: {json.dumps(goal, ensure_ascii=False)}\n</context>\n'
+            f'<todos>\n{json.dumps(todo, ensure_ascii=False)}\n</todos>\n'
             f'<memories>\n{json.dumps(mem, ensure_ascii=False)}\n</memories>\n'
             f'<candidates>\n{json.dumps(cand, ensure_ascii=False, default=str)}\n</candidates>')
 
@@ -179,19 +190,57 @@ def apply_profile(profile: Profile, plan: dict) -> dict:
     return changed
 
 
-def apply_task(db: Session, user: User, profile: Profile, plan: dict, allowed: dict[str, Opportunity]) -> AgentTask | None:
+def apply_task(db: Session, user: User, profile: Profile, plan: dict, allowed: dict[str, Opportunity],
+               about: list[str]) -> AgentTask | None:
     req = plan.get('propose_task')
     if not isinstance(req, dict) or req.get('kind') not in TASK_KINDS or req.get('opportunity_id') not in allowed:
         return None
     opp = allowed[req['opportunity_id']]
-    text, content_type = draft(req['kind'], opp, profile)
-    text = maybe_ai_enhance(req['kind'], text, opp, profile)
+    text, content_type = personal_draft(req['kind'], opp, profile, about)
     task = AgentTask(user_id=user.id, opportunity_id=opp.id, kind=req['kind'],
                      proposed_action=ACTION_DESCRIPTIONS[req['kind']], result_content=text, content_type=content_type)
     db.add(task)
     personalize.record(db, user.id, opp.id, 1, 'request')
     db.flush()
     return task
+
+
+def apply_todos(db: Session, user: User, plan: dict, todos: list[Todo], allowed: dict[str, Opportunity]) -> dict:
+    out = {}
+    added = []
+    for item in (plan.get('todos_add') or [])[:5]:
+        if not isinstance(item, dict):
+            continue
+        opp_id = item.get('opportunity_id') if item.get('opportunity_id') in allowed else None
+        todo = daily.add_todo(db, user.id, str(item.get('title') or ''), item.get('due'), source='agent', opportunity_id=opp_id)
+        if todo:
+            added.append({'id': todo.id, 'title': todo.title, 'due_label': daily.due_label(daily.aware(todo.due_at))})
+    if added:
+        out['todos_added'] = added
+    mine = {t.id: t for t in todos}
+    done = []
+    for tid in plan.get('todos_done') or []:
+        if isinstance(tid, str) and tid in mine:
+            mine[tid].done_at = now_utc()
+            done.append(mine[tid].title)
+    if done:
+        out['todos_done'] = done
+    return out
+
+
+def save_post(db: Session, user: User, profile: Profile, message: str) -> dict:
+    """A post pasted into the chat becomes a private opportunity. Failure here never loses the reply."""
+    url = re.search(r'https://[^\s<>"\']+', message)
+    try:
+        opp = post_import.to_opportunity(post_import.extract(message), user.id, url.group(0) if url else '')
+    except post_import.NotAPost:
+        return {'error': '공고 글로 보이지 않아 저장하지 않았어요.'}
+    except llm.LLMError:
+        return {'error': '공고를 정리하지 못했어요. 잠시 후 다시 붙여넣어 주세요.'}
+    db.add(opp)
+    db.flush()
+    return {'opportunity_id': opp.id, 'title': opp.title, 'risk_flags': opp.risk_flags,
+            'matches_conditions': score(profile, opp) is not None}
 
 
 def respond(db: Session, user: User, message: str) -> ChatMessage:
@@ -206,12 +255,14 @@ def respond(db: Session, user: User, message: str) -> ChatMessage:
     tasks = list(db.scalars(select(AgentTask).where(AgentTask.user_id == user.id).order_by(AgentTask.created_at.desc()).limit(5)))
     taste = personalize.taste(db, user.id)
     cands = candidates(db, profile, taste)
+    todos = daily.open_todos(db, user.id)
+    goal = daily.month_progress(db, user.id, profile)
 
     turns = [llm.Turn(m.role, m.content) for m in history]
     while turns and turns[0].role != 'user':  # the API requires the first turn to be the user's
         turns.pop(0)
     opener = '' if history else f'<agent_greeting>\n{GREETING}\n</agent_greeting>\n'
-    turns.append(llm.Turn('user', f'{context_block(profile, memories, cands, tasks, taste)}\n{opener}\n<message>\n{message}\n</message>'))
+    turns.append(llm.Turn('user', f'{context_block(profile, memories, cands, tasks, taste, todos, goal)}\n{opener}\n<message>\n{message}\n</message>'))
 
     db.add(ChatMessage(user_id=user.id, role='user', content=message, created_at=now_utc()))
     plan = parse_plan(llm.complete(SYSTEM, turns))
@@ -223,12 +274,16 @@ def respond(db: Session, user: User, message: str) -> ChatMessage:
         'recommended': [x for x in (plan.get('recommend') or []) if isinstance(x, str) and x in allowed][:3],
         'quick_replies': [str(x)[:60] for x in (plan.get('quick_replies') or []) if isinstance(x, str)][:4],
     }
-    task = apply_task(db, user, profile, plan, allowed)
+    about = [m.text for m in memories] + [m['text'] for m in meta['memories_added']]
+    task = apply_task(db, user, profile, plan, allowed, about)
     if task:
         meta['task_id'] = task.id
     if plan.get('action') in ACTIONS:
         status, summary, result, steps = execute(db, user.id, message, plan['action'])
         meta['run'] = {'intent': plan['action'], 'status': status, 'summary': summary, 'steps': steps, 'result': result}
+    meta.update(apply_todos(db, user, plan, todos, allowed))
+    if plan.get('save_post') is True and len(message) >= 30:
+        meta['saved_post'] = save_post(db, user, profile, message)
     reply = ChatMessage(user_id=user.id, role='assistant', content=str(plan['reply'])[:6000], meta=meta,
                         created_at=now_utc() + timedelta(microseconds=1))
     db.add(reply)

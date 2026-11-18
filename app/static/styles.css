@@ -31,3 +31,11 @@
 .chat-quick .pill{font-size:13px;padding:9px 14px}
 .chat-run{padding:16px}.chat-run p.small{margin:8px 0 0;line-height:1.6}.chat-run .agent-steps{margin:12px 0}
 .chat-feedback{display:flex;gap:6px;margin-top:6px}.chat-feedback .pill{font-size:12px;padding:6px 11px}.chat-feedback.done{font-size:12px;color:#0b8978;font-weight:600}
+.briefing{margin-bottom:12px;padding:16px 18px}.briefing ul{margin:10px 0 0;padding-left:4px;list-style:none;display:grid;gap:6px;font-size:13px}
+.goal{margin-top:10px}.goal-bar{height:8px;border-radius:8px;background:#e6efee;overflow:hidden;margin-top:6px}.goal-bar span{display:block;height:100%;background:#12a58a;border-radius:8px}
+.btn.inline{padding:2px 8px;font-size:12px}
+.chat-panel{margin-bottom:12px;display:grid;gap:10px}
+.chat-note.warn{color:#b26a00}
+.todo label{display:flex;gap:8px;align-items:center;font-size:14px;margin:0;font-weight:500;color:#173448}.todo input{width:auto}
+.todo-form{display:grid;grid-template-columns:1fr 160px auto;gap:8px}
+@media (max-width:720px){.todo-form{grid-template-columns:1fr}.chat-tools{flex-wrap:wrap;justify-content:flex-start}}

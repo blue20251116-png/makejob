@@ -27,3 +27,18 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def add_missing_columns(bind) -> None:
+    """create_all() never alters existing tables. Add new nullable columns so an existing database keeps working.
+    Anything beyond adding nullable columns still needs a real migration (see docs/RECRUITMENT_VERIFICATION.md)."""
+    from sqlalchemy import inspect
+    inspector = inspect(bind)
+    with bind.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not inspector.has_table(table.name):
+                continue
+            existing = {c['name'] for c in inspector.get_columns(table.name)}
+            for column in table.columns:
+                if column.name not in existing and column.nullable and column.server_default is None:
+                    conn.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN {column.name} {column.type.compile(bind.dialect)}')

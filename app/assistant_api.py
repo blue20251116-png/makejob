@@ -101,7 +101,7 @@ def valid_real_job(opp, details, profile, candidate):
 
 
 def discover(db, profile, candidate, mode='any', jobs_only=False):
-    query = select(Opportunity)
+    query = select(Opportunity).where(Opportunity.visible_clause(profile.user_id))
     if jobs_only:
         query = query.where(Opportunity.category == 'job')
     found = []

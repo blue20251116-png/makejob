@@ -1,14 +1,16 @@
 import threading
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
-from . import llm, personalize
+from . import daily, llm, personalize, post_import
 from .assistant import GREETING, GREETING_QUICK, messages_today, respond
 from .config import settings
 from .db import get_db
-from .models import AgentMemory, ChatMessage, Opportunity, User
+from .models import AgentMemory, AgentTask, ChatMessage, JobApplication, Opportunity, PreferenceSignal, Profile, Todo, User
+from .scoring import score
 from .security import current_user
 
 router = APIRouter(prefix='/api/agent', tags=['agent'])
@@ -77,7 +79,8 @@ class FeedbackIn(BaseModel):
 @router.post('/feedback', status_code=201)
 def feedback(body: FeedbackIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """'관심 있어요' / '별로예요' on an opportunity. Shapes this user's ranking and the agent's sense of their taste."""
-    if not db.get(Opportunity, body.opportunity_id):
+    opp = db.get(Opportunity, body.opportunity_id)
+    if not opp or not opp.visible_to(user.id):
         raise HTTPException(404, '기회를 찾을 수 없습니다.')
     personalize.record(db, user.id, body.opportunity_id, body.value, 'feedback')
     db.commit()
@@ -90,5 +93,105 @@ def forget(memory_id: str, user: User = Depends(current_user), db: Session = Dep
     if not m or m.user_id != user.id:
         raise HTTPException(404, '기억을 찾을 수 없습니다.')
     db.delete(m)
+    db.commit()
+    return {'deleted': True}
+
+
+# ---- everyday features: briefing, to-dos, calendar ----
+
+@router.get('/briefing')
+def get_briefing(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return daily.briefing(db, user.id)
+
+
+class TodoIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    due: str | None = Field(default=None, max_length=20)  # YYYY-MM-DD or YYYY-MM-DDTHH:MM, Korean time
+
+
+@router.get('/todos')
+def list_todos(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {'todos': [daily.todo_view(t) for t in daily.open_todos(db, user.id)]}
+
+
+@router.post('/todos', status_code=201)
+def create_todo(body: TodoIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    todo = daily.add_todo(db, user.id, body.title, body.due)
+    if not todo:
+        raise HTTPException(409, f'열린 할 일은 {daily.MAX_OPEN_TODOS}개까지예요. 끝난 일을 먼저 정리해 주세요.')
+    db.commit()
+    return daily.todo_view(todo)
+
+
+def own_todo(db: Session, user: User, todo_id: str) -> Todo:
+    todo = db.get(Todo, todo_id)
+    if not todo or todo.user_id != user.id:
+        raise HTTPException(404, '할 일을 찾을 수 없습니다.')
+    return todo
+
+
+@router.post('/todos/{todo_id}/done')
+def complete_todo(todo_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    todo = own_todo(db, user, todo_id)
+    todo.done_at = todo.done_at or daily.datetime.now(daily.timezone.utc)
+    db.commit()
+    return daily.todo_view(todo)
+
+
+@router.delete('/todos/{todo_id}')
+def delete_todo(todo_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    db.delete(own_todo(db, user, todo_id))
+    db.commit()
+    return {'deleted': True}
+
+
+@router.get('/calendar.ics')
+def calendar(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return Response(daily.calendar_ics(db, user.id), media_type='text/calendar; charset=utf-8',
+                    headers={'Content-Disposition': 'attachment; filename="makejob.ics"'})
+
+
+# ---- job/gig posts the user pastes in from any site ----
+
+class PostIn(BaseModel):
+    text: str = Field(min_length=30, max_length=8000)
+    source_url: str = Field(default='', max_length=1000)
+
+
+def saved_post_view(opp: Opportunity, profile) -> dict:
+    return {'opportunity_id': opp.id, 'title': opp.title, 'category': opp.category, 'mode': opp.mode,
+            'region': opp.region, 'deadline': opp.deadline, 'risk_flags': opp.risk_flags,
+            'matches_conditions': profile is not None and score(profile, opp) is not None}
+
+
+@router.post('/posts', status_code=201)
+def import_post(body: PostIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    # Each import is a model call, so it shares the daily chat budget.
+    if messages_today(db, user.id) >= settings.agent_daily_message_limit:
+        raise HTTPException(429, '오늘 AI 사용 한도를 다 썼어요. 내일 다시 시도해 주세요.')
+    try:
+        opp = post_import.to_opportunity(post_import.extract(body.text), user.id, body.source_url.strip())
+    except post_import.NotAPost as e:
+        raise HTTPException(422, str(e))
+    except llm.LLMUnavailable:
+        raise HTTPException(503, 'AI 에이전트가 아직 연결되지 않았어요.')
+    except llm.LLMError:
+        raise HTTPException(502, '공고를 정리하지 못했어요. 잠시 후 다시 시도해 주세요.')
+    db.add(opp)
+    db.commit()
+    return saved_post_view(opp, db.scalar(select(Profile).where(Profile.user_id == user.id)))
+
+
+@router.delete('/posts/{opp_id}')
+def delete_post(opp_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    opp = db.get(Opportunity, opp_id)
+    if not opp or opp.owner_user_id != user.id:
+        raise HTTPException(404, '직접 등록한 공고가 아닙니다.')
+    if db.scalar(select(func.count()).select_from(AgentTask).where(AgentTask.opportunity_id == opp.id)) or \
+       db.scalar(select(func.count()).select_from(JobApplication).where(JobApplication.opportunity_id == opp.id)):
+        raise HTTPException(409, '이 공고로 만든 초안이나 지원서가 있어 지울 수 없어요.')
+    db.execute(delete(PreferenceSignal).where(PreferenceSignal.opportunity_id == opp.id))
+    db.execute(delete(Todo).where(Todo.opportunity_id == opp.id))
+    db.delete(opp)
     db.commit()
     return {'deleted': True}

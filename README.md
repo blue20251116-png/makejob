@@ -1,11 +1,16 @@
 # MAKEJOB — 개인 AI 수익활동 에이전트
 
-> **MVP v0.4** · 2026-11-19 · 한국어 웹앱 · online/offline opportunity matching → internal AI drafting → approval → earnings tracking
+> **MVP v0.5** · 2026-11-19 · 한국어 웹앱 · online/offline opportunity matching → internal AI drafting → approval → earnings tracking
 
 MAKEJOB은 사용자의 기술·가용 시간·자금·활동 지역을 분석하여 온라인/오프라인 수익 기회를 추천하고, 지원서·포트폴리오·서비스 웹사이트·시장 검증 계획의 **초안**을 제작하는 AI 에이전트입니다. 사용자의 명시적 승인 없이 외부 게시/지원/결제/계약은 수행하지 않습니다.
 
 ## 지금 구현된 기능
 
+- **개인 학습 (v0.5)**: 👍/👎 반응·승인·거절·초안 요청으로 사용자별 취향을 학습해 추천 순서를 조정(최대 ±15점, 기본 점수와 분리 표시)하고, 거절한 기회는 다시 권하지 않음
+- **일상 기능 (v0.5)**: 오늘의 브리핑(마감 임박 할 일·관심 공고 마감·새로 맞는 기회·검토 대기·이번 달 목표 진행률), 할 일(에이전트가 대화에서 추가·완료 처리), 캘린더(.ics) 내보내기, 의뢰인·회사에 보낼 문구 작성
+- **공고 붙여넣기 (v0.5)**: 알바몬·크몽 등에서 본 공고 글을 채팅이나 등록 창에 붙여넣으면 AI가 적힌 사실만 정리해 **그 사용자만 보는** 기회로 저장(위험 문구 검사 포함)
+- **맞춤 초안 (v0.5)**: 지원서·포트폴리오·시장 검증 계획·소개 페이지를 에이전트가 기억한 사용자 정보로 처음부터 작성. 없는 경력은 [괄호]로 비움. 소개 페이지 문구는 모두 이스케이프되어 스크립트 삽입 불가
+- **로켓펀치 공고 자동 수집 (v0.5)**: `ROCKETPUNCH_API_KEY`가 있으면 공개 채용공고를 주기적으로 가져옴(미검증 표시, 원본 링크 연결)
 - **대화형 AI 에이전트 (v0.4, 첫 화면)**: 대화로 사용자의 상황·성향·강점을 파악해 기억하고, 프로필을 자동 갱신하며, 조건 필터를 통과한 기회 중에서 이유를 설명하며 추천. 요청 시 준비물 초안을 만들고 사용자 승인 대기 상태로 둠. 기억은 사용자가 보고 지울 수 있음. 하루 대화 한도(`AGENT_DAILY_MESSAGE_LIMIT`)
 - 회원가입/로그인 (Argon2 비밀번호 해싱, 만료되는 JWT), 사용자별 데이터 분리
 - 시간·예산·경력·자격증·지역 기반 **설명 가능한** 추천 점수 (25+20+20+15+10+10)
@@ -94,6 +99,12 @@ python scripts/import_opportunities.py docs/example-import.json
 | POST | `/api/assistant/conversations/{id}/messages` | 자연어 업무 요청 → 안전한 내부 작업 |
 | GET, POST, DELETE | `/api/agent/messages` | AI 에이전트 대화 기록 / 메시지 보내기 / 새 대화 |
 | DELETE | `/api/agent/memories/{id}` | 에이전트가 기억한 내용 삭제 |
+| POST | `/api/agent/feedback` | 기회에 👍(1) / 👎(-1) 반응 → 개인 취향 학습 |
+| GET | `/api/agent/briefing` | 오늘의 브리핑 |
+| GET, POST, DELETE | `/api/agent/todos`, `/api/agent/todos/{id}/done` | 할 일 |
+| GET | `/api/agent/calendar.ics` | 할 일·관심 공고 마감 캘린더 파일 |
+| POST, DELETE | `/api/agent/posts` | 붙여넣은 공고를 나만 보는 기회로 저장 / 삭제 |
+| POST | `/api/admin/sources/sync` | 연결된 공고 API(로켓펀치)에서 지금 가져오기 |
 | GET | `/api/health` | 상태 확인 |
 
 API 상세 스키마는 `/docs`(OpenAPI)에서 자동 제공됩니다.

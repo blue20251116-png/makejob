@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, or_
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 
@@ -58,7 +58,16 @@ class Opportunity(Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     risk_flags: Mapped[list] = mapped_column(JSON, default=list)
+    # Set for a post the user pasted in themselves: visible only to that user, never verified.
+    owner_user_id: Mapped[str | None] = mapped_column(ForeignKey('users.id'), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+    def visible_to(self, user_id: str) -> bool:
+        return self.owner_user_id is None or self.owner_user_id == user_id
+
+    @staticmethod
+    def visible_clause(user_id: str):
+        return or_(Opportunity.owner_user_id.is_(None), Opportunity.owner_user_id == user_id)
 
 
 class AgentTask(Base):
@@ -170,4 +179,17 @@ class PreferenceSignal(Base):
     opportunity_id: Mapped[str] = mapped_column(ForeignKey('opportunities.id'), index=True)
     value: Mapped[int] = mapped_column(Integer)
     source: Mapped[str] = mapped_column(String(20))  # feedback, task, application, request
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Todo(Base):
+    """Personal to-do the user or the agent added: application deadlines, follow-ups, small steps toward a goal."""
+    __tablename__ = 'todos'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    opportunity_id: Mapped[str | None] = mapped_column(ForeignKey('opportunities.id'), nullable=True)
+    source: Mapped[str] = mapped_column(String(10), default='user')  # user, agent
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

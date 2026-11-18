@@ -18,6 +18,10 @@ class Settings:
     agent_daily_message_limit: int = int(os.getenv('AGENT_DAILY_MESSAGE_LIMIT', '60'))
     admin_import_key: str = os.getenv('ADMIN_IMPORT_KEY', '')
     work24_api_key: str = os.getenv('WORK24_API_KEY', '')
+    rocketpunch_api_key: str = os.getenv('ROCKETPUNCH_API_KEY', '')
+    rocketpunch_sync_pages: int = int(os.getenv('ROCKETPUNCH_SYNC_PAGES', '2'))
+    # Background import from configured job sources; 0 turns it off.
+    source_sync_interval_hours: float = float(os.getenv('SOURCE_SYNC_INTERVAL_HOURS', '6'))
     allowed_origins: tuple[str, ...] = tuple(x.strip() for x in os.getenv('ALLOWED_ORIGINS', '').split(',') if x.strip())
 
 
